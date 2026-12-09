@@ -25,7 +25,7 @@ Everything runs on your own machine — no file is ever uploaded to any network.
 
 Key features:
 
-- 📄 **PDF / Word(.doc/.docx) / Excel(.xls/.xlsx) / PPT(.ppt/.pptx)** (PPT upload and printing fully work since V1.7) — Word/Excel/PPT print via local Microsoft Office directly, and PDF via local WPS in silent mode (V1.9, independent of the system default reader). No intermediate conversion.
+- 📄 **PDF / Word(.doc/.docx) / Excel(.xls/.xlsx) / PPT(.ppt/.pptx)** (PPT upload and printing fully work since V1.7) — Word/Excel/PPT print via local Microsoft Office directly, and PDF via the system's default PDF reader (V2.0, requires Adobe / Edge / Chrome / WPS or any reader with print support). No intermediate conversion.
 - 🖨️ **Per-file settings**: duplex (long-edge / short-edge flip), copies, color / monochrome, page range (e.g. `1-3`, `1,3,5-7`)
 - 📋 **Tabular task list**: auto-sorted by filename; columns for index, file, duplex, copies, color, page range, **real-time page count**, status
 - 🎯 **Global + per-file control**: set defaults in the "Global settings" row and click "Apply to all", or tweak any single row
@@ -44,7 +44,7 @@ Key features:
 ## Preview
 
 <div align="center">
-  <img src="docs/preview.png" alt="UI preview (V1.9)">
+  <img src="docs/preview.png" alt="UI preview (V2.0)">
 </div>
 
 ## Quick Start (regular users, recommended)
@@ -140,6 +140,11 @@ Since V1.8 the status reflects the real print queue instead of always reporting 
 Hover the status cell for the full reason; details are also in the log.
 
 ## Changelog
+
+### V2.0 (2026-12-09)
+- **PDF now prints via the system default reader**: no longer depends on WPS. Uses `os.startfile` to call the system's default PDF reader's print verb — works on any machine with Adobe / Edge / Chrome / WPS or any print-capable reader installed
+- **Removed WPS dependency**: deleted all WPS-related code (WPS path lookup, registry query, install-dir scan), making the exe lighter
+- **Compatibility hint**: if the default PDF app doesn't support printing, the app clearly prompts the user to change the default program
 
 ### V1.9 (2026-11-17)
 - **PDF now prints via WPS**: no longer relies on the system-associated PDF reader's "print" verb. Printing works even if the default PDF app is something like KillerPDF with no print capability

@@ -490,93 +490,19 @@ def verify_print_result(printer, before, doc_hint="",
 
 
 # ============================================================================
-# WPS PDF 打印引擎（V1.9）
-# 旧版用 os.startfile(path, "print")，依赖「系统关联的 PDF 阅读器」提供 print
-# 动词。用户把 PDF 默认程序换成 KillerPDF 等不提供该动词的阅读器后，直接失效。
-# 现在显式调用 WPS 的 wps.exe /pdf /n /p，绕过文件关联，谁来当默认程序都不影响。
+# PDF 打印引擎
+# 使用 os.startfile(path, "print") 调用系统默认 PDF 阅读器的 print 动词。
+# 适配性最强：任何安装了 PDF 阅读器（Adobe / Edge / Chrome / WPS 等）的机器都能用。
+# 若默认阅读器不提供 print 动词（如某些精简阅读器），会报错提示用户更换默认程序。
 # ============================================================================
-
-_WPS_CACHE = {}  # 缓存找到的 WPS 路径，避免每次打印都查注册表
-
-
-def _wps_exe_and_args():
-    """返回 (wps.exe 绝对路径, 打印参数模板含 %1)，找不到返回 (None, None)。
-    优先取注册表里 WPS PDF 的 print 命令（连参数一起拿），路径失效时按安装目录兜底。
-    """
-    if _WPS_CACHE.get("done"):
-        return _WPS_CACHE.get("exe"), _WPS_CACHE.get("args")
-    default_args = '/prometheus /pdf /n /p "%1"'
-    exe, args = None, default_args
-    try:
-        import winreg
-        # 1) 从 WPS PDF 的 print 动词拿 exe + 参数（版本/参数跟着 WPS 自己走）
-        for progid in ("KWPS.PDF.9", "KWPS.PDF"):
-            try:
-                k = winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid + r"\shell\print\command")
-                cmd = winreg.QueryValueEx(k, "")[0]
-                winreg.CloseKey(k)
-                m = re.match(r'\s*"([^"]+)"(.*)', cmd or "")
-                if not m:
-                    continue
-                cand = os.path.normpath(m.group(1))
-                if os.path.isfile(cand):
-                    exe = cand
-                    rest = (m.group(2) or "").strip()
-                    if "%1" in rest:
-                        args = rest
-                    break
-            except Exception:
-                pass
-        # 2) 注册表路径失效（WPS 升级残留）时，从 COM 的 Path 拿安装目录
-        if not exe:
-            try:
-                import win32com.client
-                app = win32com.client.Dispatch("kwps.Application")
-                p = getattr(app, "Path", "") or ""
-                try:
-                    app.Quit()
-                except Exception:
-                    pass
-                cand = os.path.join(p, "wps.exe") if p else ""
-                if cand and os.path.isfile(cand):
-                    exe = os.path.normpath(cand)
-            except Exception:
-                pass
-        # 3) 最后扫描常见安装目录
-        if not exe:
-            exe = _scan_wps_exe()
-    except Exception:
-        pass
-    _WPS_CACHE.update(done=True, exe=exe, args=args)
-    return exe, args
-
-
-def _scan_wps_exe():
-    """在常见位置扫描 wps.exe（覆盖装在用户主目录下的怪异路径）。"""
-    import glob
-    home = os.path.expanduser("~")
-    pats = [
-        os.path.join(home, "*", "office6", "wps.exe"),
-        os.path.join(home, "AppData", "Local", "Kingsoft", "WPS Office", "*", "office6", "wps.exe"),
-        r"C:\Program Files (x86)\Kingsoft\WPS Office\*\office6\wps.exe",
-        r"C:\Program Files\Kingsoft\WPS Office\*\office6\wps.exe",
-    ]
-    for pat in pats:
-        try:
-            for cand in glob.glob(pat):
-                if os.path.isfile(cand):
-                    return os.path.normpath(cand)
-        except Exception:
-            pass
-    return None
 
 
 def print_pdf_native(path, printer, settings):
-    """打印 PDF（V1.9）：显式调用 WPS 的 wps.exe /pdf /n /p 静默打印。
+    """打印 PDF：使用系统默认 PDF 阅读器的 print 动词（os.startfile）。
 
-    不再依赖系统关联的 PDF 阅读器是否提供 print 动词——那样换 KillerPDF 之类的
-    阅读器就会失效。WPS 打印到「默认打印机」，故下面会临时把默认打印机切到目标。
-    页码范围：用 pypdf 把指定页抽成临时 PDF 再交给 WPS，从而精确打第几页。
+    依赖系统文件关联——默认 PDF 程序需提供 print 动词（Adobe / Edge / Chrome / WPS 均可）。
+    若默认程序不提供打印功能，os.startfile 会抛异常，由调用方捕获并提示用户。
+    页码范围：用 pypdf 把指定页抽成临时 PDF 再交给系统打印，从而精确打第几页。
     """
     pages = (settings.get("pages") or "").strip()
     target = os.path.abspath(path)
@@ -604,14 +530,6 @@ def print_pdf_native(path, printer, settings):
         except Exception as e:
             return False, f"提取指定页失败：{e}"
 
-    # 显式定位 WPS：找不到就直接报清楚，不再退回不可靠的文件关联打印
-    wps_exe, wps_args = _wps_exe_and_args()
-    if not wps_exe:
-        return False, ("找不到 WPS 的 wps.exe，无法打印 PDF。"
-                       "请确认已安装 WPS Office；本机 PDF 默认程序（如 KillerPDF）"
-                       "不提供打印功能，本工具需要 WPS 来打印 PDF")
-
-    import shlex
     import win32print
     try:
         old_default = win32print.GetDefaultPrinter()
@@ -631,22 +549,24 @@ def print_pdf_native(path, printer, settings):
         before_jobs = snapshot_jobs(printer)
         doc_hint = os.path.splitext(os.path.basename(target))[0]
 
-        # 显式调用 WPS 静默打印：wps.exe /prometheus /pdf /n /p "文件"
-        # /p = 打印到默认打印机（上面已临时切到目标打印机），/n = 不复用已有实例
-        cmd_args = shlex.split(wps_args)
-        cmd_args = [target if a == "%1" else a for a in cmd_args]
-        subprocess.Popen([wps_exe] + cmd_args, creationflags=NO_WINDOW)
+        # 用系统默认 PDF 阅读器的 print 动词打印
+        # os.startfile(path, "print") 会调用注册表 HKCR\.pdf\shell\print\command
+        try:
+            os.startfile(target, "print")
+        except Exception as e:
+            return False, (f"系统默认 PDF 程序无法打印（{e}）。"
+                           "请将 PDF 默认程序改为 Adobe Acrobat / Edge / Chrome / WPS 等"
+                           "支持打印功能的阅读器后重试")
 
         # 关键：不再「发出就算成功」，等打印队列给出真实结果
-        # WPS 首次启动较慢，给 40 秒等待作业入队（实测冷启动约 15 秒）
         ok, vmsg = verify_print_result(printer, before_jobs, doc_hint,
-                                       wait_appear=40, wait_done=180)
+                                       wait_appear=20, wait_done=180)
         if not ok:
             return False, vmsg
-        msg = "已打印完成（PDF · WPS）"
+        msg = "已打印完成（PDF）"
         if tmp:
             msg += f"  [已抽取第 {pages} 页]"
-        # WPS 异步读取临时文件，60 秒后再尝试清理
+        # 异步读取临时文件，60 秒后再尝试清理
         if tmp:
             try:
                 threading.Timer(60.0, lambda: _remove_if_exists(tmp)).start()
@@ -655,10 +575,8 @@ def print_pdf_native(path, printer, settings):
         return True, msg
     except Exception as e:
         _remove_if_exists(tmp)
-        return False, f"WPS 打印 PDF 失败：{e}"
+        return False, f"打印 PDF 失败：{e}"
     finally:
-        # 不主动结束 WPS 进程：实测 WPS 用共享单例模型，强杀会破坏其 IPC，
-        # 导致后续打印任务不入队。让它自然复用实例（第二次打印反而更快）。
         if old_default:
             try:
                 win32print.SetDefaultPrinter(old_default)
@@ -847,7 +765,7 @@ def print_office_native(src, ext, printer, settings):
 
 def print_file(path, ext, printer, settings):
     """统一打印入口（不经任何中间转换）：
-    - PDF：显式调用 WPS 静默打印（不依赖文件关联，V1.9）
+    - PDF：系统默认阅读器打印（os.startfile print 动词，V2.0）
     - Word/Excel/PPT：本机 Office COM 直接打印
     settings: {duplex, copies, color, pages}
 

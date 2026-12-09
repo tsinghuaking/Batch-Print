@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 "color": (data or {}).get("color", "color"),
                 "pages": (data or {}).get("pages", ""),
             }
-            # PDF 显式调用 WPS 静默打印（V1.9，不依赖文件关联）；Word/Excel/PPT 走本机 Office 直打
+            # PDF 走系统默认阅读器打印（os.startfile print 动词）；Word/Excel/PPT 走本机 Office 直打
             ok, msg = print_core.print_file(path, ext, printer, settings)
             desc = self._settings_desc(settings)
             return self._send_json(
